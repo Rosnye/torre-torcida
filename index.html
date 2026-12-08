@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Torre Torcida</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#1d2b53">
+<link rel="stylesheet" href="comun.css">
+<style>:root{--principal:#ffb703;--sombra:#b06f00} body{background:#0d1530} #escena{background:#7ec8ff}</style>
+</head>
+<body>
+<div id="escena">
+  <canvas id="lienzo" aria-label="Área de juego"></canvas>
+  <div id="hud" class="oculto">
+    <div><div class="marcador" id="puntos">0</div><div class="sub" id="combo"></div></div>
+    <div class="iconos"><button class="icono btnSonido"></button></div>
+  </div>
+  <div id="menu" class="capa">
+    <button class="icono btnSonido esquina"></button>
+    <h1>TORRE<span>TORCIDA</span></h1>
+    <div class="hueco"></div>
+    <button class="btn" id="btnJugar">JUGAR</button>
+    <div class="datos"><div class="dato">Récord <b id="menuRecord">0</b></div></div>
+    <p class="ayuda">Toca para soltar cada bloque. Lo que sobresale se corta. Encadena 3 perfectos y el bloque vuelve a crecer.</p>
+    <a class="portal" href="https://rosnye.github.io/juegos/">← Más juegos</a>
+  </div>
+  <div id="fin" class="capa velo oculto">
+    <h2 id="finTitulo"></h2>
+    <div class="puntaje" id="finPuntos">0</div>
+    <div id="nuevoRecord" class="record oculto">¡NUEVO RÉCORD!</div>
+    <div class="datos" id="finDatos"></div>
+    <button class="btn" id="btnOtra">OTRA VEZ</button>
+    <button class="btn sec" id="btnMenu">Menú</button>
+  </div>
+</div>
+<script src="comun.js"></script>
+<script>
+"use strict";
+const datos = guardado('torreTorcida.v1', {record:0, mudo:false});
+conectarSonido(datos);
+const L = prepararLienzo(), ctx = L.ctx, W = L.W, fx = Efectos();
+const BH = 30, ANCHO0 = 200;
+const CIELOS = [[0,'#7ec8ff','#e3f5ff'], [20,'#ff9e6b','#ffe0b0'], [40,'#6b3fa0','#f08aa0'], [62,'#141a3d','#43306e'], [95,'#04040e','#1a1240']];
+const ESCALA = [0,2,4,5,7,9,11,12,14,16,17,19];
+let J, reloj = 0;
+
+const tonoDe = n => (195 + n*11) % 360;
+const camObjetivo = () => -(J.pila.length*BH) - L.VH*.6;
+
+function demo(){
+  J = {estado:'menu', pila:[], movil:null, caidos:[], combo:0, mejorCombo:0, puntos:0, zoom:1, temblor:0, flash:0};
+  let x = (W-ANCHO0)/2;
+  for (let i=0;i<6;i++) { J.pila.push({x, w:ANCHO0, tono:tonoDe(i)}); x += azar(-12,12); }
+  J.camY = -(J.pila.length*BH) - L.VH*.25;
+  $('hud').classList.add('oculto');
+  $('menuRecord').textContent = datos.record;
+  mostrarCapa('menu');
+}
+function jugar(){
+  activarAudio(); fx.limpiar();
+  J = {estado:'jugando', pila:[{x:(W-ANCHO0)/2, w:ANCHO0, tono:tonoDe(0)}], movil:null, caidos:[], combo:0, mejorCombo:0, puntos:0, zoom:1, temblor:0, flash:0};
+  J.camY = camObjetivo();
+  siguiente();
+  $('hud').classList.remove('oculto'); actualizarHud();
+  mostrarCapa(null);
+}
+function siguiente(){
+  const tope = J.pila[J.pila.length-1], n = J.pila.length, izq = n % 2 === 1;
+  J.movil = {x: izq ? -tope.w : W, w: tope.w, dir: izq ? 1 : -1, vel: Math.min(430, 150 + n*7), tono: tonoDe(n), y: -(n+1)*BH};
+}
+function actualizarHud(){
+  $('puntos').textContent = J.puntos;
+  $('combo').textContent = J.combo >= 2 ? 'Perfectos ×' + J.combo : '';
+}
+
+function soltar(){
+  const m = J.movil, t = J.pila[J.pila.length-1];
+  const izq = Math.max(m.x, t.x), der = Math.min(m.x+m.w, t.x+t.w), solape = der - izq;
+  J.movil = null;
+  if (solape <= 0) {
+    J.caidos.push({x:m.x, y:m.y, w:m.w, vx:m.dir*70, vy:0, rot:0, vr:m.dir*2.5, tono:m.tono});
+    J.estado = 'cayendo'; J.tFin = 1.4;
+    tono(320, 60, .7, 'sawtooth', .12); vibrar([40,40,90]);
+    return;
+  }
+  if (Math.abs(m.x - t.x) <= 5) {
+    J.combo++; J.mejorCombo = Math.max(J.mejorCombo, J.combo);
+    let x = t.x, w = t.w;
+    if (J.combo >= 3 && w < ANCHO0) { const extra = Math.min(10, ANCHO0 - w); x -= extra/2; w += extra; }
+    J.pila.push({x, w, tono:m.tono});
+    const f = 392 * Math.pow(2, ESCALA[Math.min(J.combo-1, ESCALA.length-1)]/12);
+    tono(f, f, .16, 'square', .07); tono(f*2, f*2, .14, 'sine', .08, .05);
+    fx.flotar(W/2, m.y - 16, J.combo >= 3 ? '¡PERFECTO ×' + J.combo + '!' : '¡PERFECTO!', '#fff6a0', 20);
+    fx.estallar(x, m.y + BH/2, '#fff', 8, 120); fx.estallar(x + w, m.y + BH/2, '#fff', 8, 120);
+    J.flash = 1; vibrar(15);
+  } else {
+    J.combo = 0;
+    const desdeIzq = m.x < t.x;
+    J.caidos.push({x: desdeIzq ? m.x : der, y:m.y, w:m.w - solape, vx:(desdeIzq?-1:1)*60, vy:-60, rot:0, vr:(desdeIzq?-1:1)*3, tono:m.tono});
+    J.pila.push({x:izq, w:solape, tono:m.tono});
+    tono(200, 90, .12, 'triangle', .25); tono(90, 55, .12, 'sine', .3); vibrar(8);
+  }
+  J.puntos = J.pila.length - 1; J.temblor = .12;
+  actualizarHud();
+  siguiente();
+}
+function terminar(){
+  J.estado = 'fin';
+  const nuevo = J.puntos > datos.record;
+  if (nuevo) datos.record = J.puntos;
+  datos.guardar();
+  $('hud').classList.add('oculto');
+  mostrarFin('¡Se cayó!', J.puntos + (J.puntos === 1 ? ' piso' : ' pisos'), nuevo, [['Récord', datos.record], ['Mejor racha', J.mejorCombo]]);
+}
+
+function actualizar(dt){
+  reloj += dt; fx.actualizar(dt);
+  J.temblor = Math.max(0, J.temblor - dt); J.flash = Math.max(0, J.flash - dt*2.5);
+  for (const c of J.caidos) { c.vy += 1100*dt; c.x += c.vx*dt; c.y += c.vy*dt; c.rot += c.vr*dt; }
+  J.caidos = J.caidos.filter(c => c.y < J.camY + L.VH/J.zoom + 500);
+  if (J.estado === 'jugando' && J.movil) {
+    const m = J.movil; m.x += m.dir*m.vel*dt;
+    if (m.dir < 0 && m.x < -m.w*.3) m.dir = 1; else if (m.dir > 0 && m.x > W - m.w*.7) m.dir = -1;
+  }
+  if (J.estado === 'menu') return;
+  let objZoom = 1, objCam = camObjetivo();
+  if (J.estado === 'cayendo' || J.estado === 'fin') {
+    const alto = J.pila.length*BH + 80;
+    objZoom = limitar(L.VH*.62/alto, .3, 1);
+    objCam = -(J.pila.length*BH)/2 - L.VH/2 + L.VH*.12/objZoom;
+    if (J.estado === 'cayendo' && (J.tFin -= dt) <= 0) terminar();
+  }
+  J.zoom += (objZoom - J.zoom) * Math.min(1, dt*3);
+  J.camY += (objCam - J.camY) * Math.min(1, dt*5);
+}
+
+function cielo(n){
+  for (let i=CIELOS.length-1; i>=0; i--) if (n >= CIELOS[i][0]) {
+    const a = CIELOS[i], b = CIELOS[Math.min(i+1, CIELOS.length-1)];
+    const t = b === a ? 0 : limitar((n - a[0]) / (b[0] - a[0]), 0, 1);
+    return [mezcla(a[1], b[1], t), mezcla(a[2], b[2], t)];
+  }
+}
+function nube(x, y, s){
+  ovalo(ctx, x, y, 40*s, 15*s, '#fff'); ovalo(ctx, x-18*s, y-8*s, 20*s, 14*s, '#fff'); ovalo(ctx, x+14*s, y-11*s, 25*s, 18*s, '#fff');
+}
+function bloque(x, y, w, t, flash){
+  ctx.fillStyle = `hsl(${t},62%,42%)`; ctx.beginPath(); ctx.roundRect(x, y, w, BH, 5); ctx.fill();
+  ctx.fillStyle = `hsl(${t},72%,58%)`; ctx.beginPath(); ctx.roundRect(x, y, w, BH-5, 5); ctx.fill();
+  if (w > 8) { ctx.fillStyle = `hsl(${t},90%,76%)`; ctx.beginPath(); ctx.roundRect(x+3, y+3, w-6, 5, 3); ctx.fill(); }
+  // ventanitas
+  ctx.fillStyle = `hsla(${t},60%,25%,.35)`;
+  for (let wx = x + 12; wx < x + w - 14; wx += 22) { ctx.beginPath(); ctx.roundRect(wx, y + 11, 9, 10, 2); ctx.fill(); }
+  if (flash > 0) { ctx.strokeStyle = `rgba(255,255,255,${flash})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(x-2, y-2, w+4, BH+4, 6); ctx.stroke(); }
+}
+function dibujar(){
+  const VH = L.VH, n = J.pila.length;
+  const [a, b] = cielo(n), g = ctx.createLinearGradient(0, 0, 0, VH);
+  g.addColorStop(0, a); g.addColorStop(1, b); ctx.fillStyle = g; ctx.fillRect(0, 0, W, VH);
+  const noche = limitar((n - 50) / 30, 0, 1);
+  for (let i=0; noche > 0 && i<45; i++) {
+    ctx.globalAlpha = noche * (.35 + .65*Math.abs(Math.sin(reloj*1.4 + i)));
+    ovalo(ctx, ruido(i)*W, ruido(i+50)*VH, 1.4, 1.4, '#fff');
+  }
+  ctx.globalAlpha = 1;
+  ctx.save();
+  ctx.translate(W/2, VH/2); ctx.scale(J.zoom, J.zoom); ctx.translate(-W/2, -VH/2);
+  ctx.translate(J.temblor > 0 ? azar(-2, 2) : 0, -J.camY);
+  ctx.globalAlpha = .75 * (1 - noche);
+  for (let i=0;i<16;i++) nube(((ruido(i)*W + reloj*(6 + ruido(i+3)*12)) % (W+200)) - 100, -i*240 - 110, .6 + ruido(i+9)*.6);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#5cbf4f'; ctx.fillRect(-W*2, 0, W*5, 16);
+  ctx.fillStyle = '#7a5532'; ctx.fillRect(-W*2, 16, W*5, 3000);
+  ctx.fillStyle = '#8be07a'; ctx.fillRect(-W*2, 0, W*5, 4);
+  J.pila.forEach((p, i) => bloque(p.x, -(i+1)*BH, p.w, p.tono, i === n-1 ? J.flash : 0));
+  if (J.movil) bloque(J.movil.x, J.movil.y, J.movil.w, J.movil.tono, 0);
+  for (const c of J.caidos) { ctx.save(); ctx.translate(c.x + c.w/2, c.y + BH/2); ctx.rotate(c.rot); bloque(-c.w/2, -BH/2, c.w, c.tono, 0); ctx.restore(); }
+  fx.dibujar(ctx);
+  ctx.restore();
+  if (J.estado === 'jugando' && J.puntos === 0) texto(ctx, 'Toca para soltar', W/2, VH*.3, 22, '#fff', '#1b1230');
+}
+
+L.lienzo.addEventListener('pointerdown', e => {
+  e.preventDefault(); activarAudio();
+  if (J.estado === 'jugando' && J.movil) soltar();
+});
+document.addEventListener('keydown', e => { if (e.code === 'Space' && J.estado === 'jugando' && J.movil) { e.preventDefault(); soltar(); } });
+$('btnJugar').onclick = $('btnOtra').onclick = jugar;
+$('btnMenu').onclick = demo;
+
+demo();
+iniciarBucle(dt => { actualizar(dt); dibujar(); });
+window.__juego = {get J(){ return J; }, jugar, soltar, actualizar, datos};
+</script>
+</body>
+</html>
